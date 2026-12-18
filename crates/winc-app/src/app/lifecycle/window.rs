@@ -17,6 +17,9 @@ const BENCH_PREVIEW_STEP: f32 = 60.0;
 /// 与大图缩放等位图缓存。
 const UNSEEN_RECLAIM_DELAY: Duration = Duration::from_secs(60);
 
+/// 圆角窗口外沿的细边宽度（系统逻辑像素）：把窗口与背后的桌面或相邻窗口分开。
+const WINDOW_BORDER: f32 = 1.0;
+
 impl App {
     /// 当前窗口是否是独立的设置窗口。
     pub(crate) fn is_settings_window(&self) -> bool {
@@ -589,10 +592,53 @@ impl App {
         );
         self.frame.incremental.partial = self.begin_frame_damage(renderer, damage);
         self.prepare_background_hover();
-        let drawn = renderer.draw(|frame| view::draw(self, frame));
+        let drawn = self.draw_window_frame(renderer, |_| {});
         self.end_frame_damage();
         self.end_scroll_frame(scrolled);
         drawn
+    }
+
+    /// 用 `renderer` 绘制一帧完整窗口内容。
+    ///
+    /// Linux 透明圆角窗口用 `Frame::within_rounded` 把窗口底色和界面内容裁到圆角内，再沿外沿画
+    /// 一圈细边；边框分直边和四角圆弧绘制，避免整窗矢量描边。`after_view` 在界面画完后调用。
+    pub(in crate::app) fn draw_window_frame(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        mut after_view: impl FnMut(&mut cpui_render::Frame<'_>),
+    ) -> bool {
+        let transparent = renderer.is_transparent();
+        let zoom = self.zoom();
+        let radii = self.window.corner_radii.map(|r| r / zoom);
+        let rounded = transparent && radii.iter().any(|&r| r > 0.0);
+        renderer.draw(|frame| {
+            if rounded {
+                let window = self.layout.window;
+                frame.within_rounded(window, radii, (0, 0), (0, 0, i32::MAX, i32::MAX), |frame| {
+                    frame.rect(window, self.palette.frame_bg);
+                    view::draw(self, frame);
+                    after_view(frame);
+                });
+            } else {
+                if transparent {
+                    frame.rect(self.layout.window, self.palette.frame_bg);
+                }
+                view::draw(self, frame);
+                after_view(frame);
+            }
+            // Linux 自绘无边框窗口：外沿只画一圈 1 逻辑像素边框，圆角与直边连续。
+            #[cfg(target_os = "linux")]
+            if self.window.controls && !self.is_maximized() && !self.is_fullscreen() {
+                let window = self.layout.window;
+                let border_radii = if rounded { radii } else { [0.0; 4] };
+                let color = if self.window.focused {
+                    self.palette.border
+                } else {
+                    self.palette.border.alpha(0.65)
+                };
+                draw_window_border(frame, window, border_radii, WINDOW_BORDER / zoom, color);
+            }
+        })
     }
 
     /// 立即同步绘制一帧，不等待下一轮事件循环，画法与平常的一帧相同（见 `App::prepare_frame`）。
@@ -837,6 +883,82 @@ impl App {
     }
 }
 
+/// 沿窗口外沿画一圈 `width` 宽的圆角边框，各角圆角半径见 `radii`。
+///
+/// 直边用矩形填充，四角用圆弧描边；圆弧很小，会进入 CPUI 的描边缓存，避免每帧栅格化整窗大小的
+/// 矢量路径。
+fn draw_window_border(
+    frame: &mut cpui_render::Frame<'_>,
+    window: cpui_render::Rect,
+    radii: [f32; 4],
+    width: f32,
+    color: cpui_render::Color,
+) {
+    let [top_left, top_right, bottom_right, bottom_left] = radii;
+    let (x, y) = (window.x, window.y);
+    let (right, bottom) = (window.right(), window.bottom());
+    let rect =
+        |x: f32, y: f32, w: f32, h: f32| cpui_render::Rect::new(x, y, w.max(0.0), h.max(0.0));
+    frame.rect(
+        rect(x + top_left, y, right - top_right - (x + top_left), width),
+        color,
+    );
+    frame.rect(
+        rect(
+            x + bottom_left,
+            bottom - width,
+            right - bottom_right - (x + bottom_left),
+            width,
+        ),
+        color,
+    );
+    frame.rect(
+        rect(
+            x,
+            y + top_left,
+            width,
+            bottom - bottom_left - (y + top_left),
+        ),
+        color,
+    );
+    frame.rect(
+        rect(
+            right - width,
+            y + top_right,
+            width,
+            bottom - bottom_right - (y + top_right),
+        ),
+        color,
+    );
+
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let arc = |cx: f32, cy: f32, r: f32, from: f32, to: f32| {
+        let r = (r - width / 2.0).max(0.0);
+        (r > 0.0).then_some(cpui_render::Stroke::Arc(cx, cy, r, from, to))
+    };
+    let arcs = [
+        arc(x + top_left, y + top_left, top_left, -PI, -FRAC_PI_2),
+        arc(right - top_right, y + top_right, top_right, -FRAC_PI_2, 0.0),
+        arc(
+            right - bottom_right,
+            bottom - bottom_right,
+            bottom_right,
+            0.0,
+            FRAC_PI_2,
+        ),
+        arc(
+            x + bottom_left,
+            bottom - bottom_left,
+            bottom_left,
+            FRAC_PI_2,
+            PI,
+        ),
+    ];
+    for arc in arcs.into_iter().flatten() {
+        frame.stroke(&[arc], width, color, window);
+    }
+}
+
 /// 返回窗口所在显示器相邻两帧的间隔。
 ///
 /// 查询不到刷新率，或刷新率低于 30 Hz 时按 60 Hz 计算。
@@ -877,6 +999,9 @@ pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
+    /// 窗口是否以保留逐像素透明度的方式创建（Linux）；圆角只在有透明度的窗口上绘制。
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) alpha: bool,
     /// 顶栏两端窗口按钮的排布：各按钮在哪一端、按什么顺序（见 `WindowControls`）。
     ///
     /// 建窗口时按桌面的设置确定（Linux 上见 `crate::gnome`），设置变化时更新。
@@ -930,9 +1055,10 @@ pub struct WindowState {
     pub(in crate::app) fullscreen_was_maximized: bool,
     /// 窗口是否置顶（见 `App::toggle_always_on_top`）。
     always_on_top: bool,
-    /// 系统窗口四角的圆角半径（系统逻辑像素，不含界面缩放；顺序为左上、右上、右下、左下）。
+    /// 窗口四角的圆角半径（系统逻辑像素，不含界面缩放；顺序为左上、右上、右下、左下）。
     ///
-    /// 由 `App::sync_window_corners` 更新；没有圆角或无法读取时为 0。
+    /// 由 `App::sync_window_corners` 更新；没有圆角或无法读取时为 0。Linux 上应用自己绘制标题栏
+    /// 时，这是应用画出的窗口圆角。
     pub(in crate::app) corner_radii: [f32; 4],
     /// 系统是否支持窗口圆角（见 `crate::windows::request_round_corners`），窗口创建时确定。
     #[cfg(windows)]
@@ -944,6 +1070,8 @@ impl Default for WindowState {
         Self {
             handle: None,
             controls: false,
+            #[cfg(target_os = "linux")]
+            alpha: false,
             buttons: WindowControls::default(),
             focused: true,
             session_due: false,

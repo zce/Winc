@@ -112,12 +112,28 @@ fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     super::blend_card(frame, p, (layout.card, &cache.card), RADIUS_CARD, curve);
 }
 
-/// 绘制独立设置窗口：铺满整个窗口，左侧分类栏与右侧内容区以细分隔线相接，不画遮罩与卡片阴影。
+/// 绘制独立设置窗口：卡片与窗口边缘之间按同心圆角留出窗口边框带，左侧分类栏与右侧内容区以
+/// 细分隔线相接，不画遮罩与卡片阴影。
 pub(super) fn draw_standalone(app: &mut App, frame: &mut Frame<'_>) {
     let layout = layout(app, frame);
     let p = &*app.palette;
-    frame.rect(layout.card, p.editor_bg);
-    frame.rect(layout.nav, p.group_bg);
+    #[cfg(target_os = "linux")]
+    {
+        let corners = app.island_corners(layout.card);
+        let [top_left, _, _, bottom_left] = corners;
+        frame.rounded(layout.card, corners, p.editor_bg);
+        frame.rect_clipped(
+            layout.nav,
+            [top_left, 0.0, 0.0, bottom_left],
+            p.group_bg,
+            layout.card,
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        frame.rect(layout.card, p.editor_bg);
+        frame.rect(layout.nav, p.group_bg);
+    }
     frame.rect(
         Rect::new(layout.nav.right() - 1.0, layout.card.y, 1.0, layout.card.h),
         p.separator,

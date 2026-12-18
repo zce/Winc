@@ -795,7 +795,20 @@ impl SettingsLayout {
         } = view;
         let searching = !query.trim().is_empty();
         let card = if standalone {
-            window
+            #[cfg(target_os = "linux")]
+            {
+                let m = SETTINGS_WINDOW_MARGIN;
+                Rect::new(
+                    window.x + m,
+                    window.y + m,
+                    (window.w - 2.0 * m).max(0.0),
+                    (window.h - 2.0 * m).max(0.0),
+                )
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                window
+            }
         } else {
             settings_card(window, offset)
         };

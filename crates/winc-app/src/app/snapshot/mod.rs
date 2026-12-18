@@ -694,6 +694,45 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+/// 透明圆角窗口绘制后，四角外侧的像素完全透明，窗口内保持不透明，外沿是一圈边框色；
+/// 不透明时同样的圆角半径不裁切窗口。
+#[test]
+fn transparent_window_masks_outer_corners_and_draws_border() {
+    let dir = sample_folder("rounded-corners");
+    let mut app = app_with(&dir, true);
+    app.window.controls = true;
+    app.relayout();
+    app.window.corner_radii = [10.0; 4];
+    let mut renderer = app.frame.renderer.take().unwrap();
+    renderer.set_transparent(true);
+    assert!(app.draw_scrolled(&mut renderer));
+    let image = renderer.snapshot().unwrap();
+    let (w, h) = (image.width as usize, image.height as usize);
+    let pixel = |x: usize, y: usize| image.pixels[y * w + x];
+    let alpha = |x: usize, y: usize| pixel(x, y) >> 24;
+    for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+        assert_eq!(alpha(x, y), 0, "corner ({x}, {y}) is transparent");
+    }
+    assert_eq!(alpha(w / 2, h / 2), 255);
+
+    let border = app.palette.border;
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    let border_rgb = (channel(border.r) << 16) | (channel(border.g) << 8) | channel(border.b);
+    assert_eq!(pixel(w / 2, 0) & 0x00ff_ffff, border_rgb);
+    assert_eq!(alpha(w / 2, 0), 255);
+
+    renderer.set_transparent(false);
+    assert!(app.draw_scrolled(&mut renderer));
+    let image = renderer.snapshot().unwrap();
+    let w = image.width as usize;
+    for (x, y) in [(0, 0), (w - 1, 0)] {
+        assert_eq!(image.pixels[y * w + x] >> 24, 255);
+    }
+
+    app.frame.renderer = Some(renderer);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 「提交并推送」进行期间切换了目录：提交完成后不推送（否则会推送到当前打开的仓库），
 /// 只提示提交发生在哪个仓库。
 #[test]

@@ -8,21 +8,59 @@ use super::*;
 /// 卡片的角接近直角；取一半时为 4，仍能看出圆角。
 const MIN_CONCENTRIC: f32 = 0.5;
 
+/// Linux 无系统标题栏的窗口在普通窗口状态下的圆角半径（系统逻辑像素）。
+///
+/// 取 `RADIUS_CARD`（12）：与设置浮层卡片、独立设置窗口里的分组卡片一致。贴近窗口角的侧栏、
+/// 编辑区卡片会按同心圆角缩进 `ISLAND_MARGIN`（6）得到 6，使 6 像素的窗口边距在圆弧处等宽，
+/// 内层卡片与外框的圆角同心；设置面板打开时，卡片圆角也与窗口外角一致。
+#[cfg(target_os = "linux")]
+const LINUX_CORNER_RADIUS: f32 = RADIUS_CARD;
+
 impl App {
     /// 按系统窗口更新 `WindowState::corner_radii`；全屏时窗口没有圆角。
     ///
     /// 在窗口创建、大小改变（含最大化、贴靠与全屏的切换）和窗口装饰改变时调用。
+    /// Linux 上用应用自己的标题栏时，圆角由应用绘制：只在普通窗口状态、没有背景图且渲染器能保留
+    /// 透明度时启用透明圆角；最大化、全屏或使用系统标题栏时回到不透明直角窗口。
     pub(in crate::app) fn sync_window_corners(&mut self) {
-        self.window.corner_radii = match &self.window.handle {
-            Some(_) if self.window.fullscreen => [0.0; 4],
-            #[cfg(windows)]
-            Some(window) => {
-                [crate::windows::corner_radius(window, self.window.corners_supported); 4]
-            }
-            #[cfg(target_os = "macos")]
-            Some(window) => crate::macos::window_corner_radii(window),
-            _ => [0.0; 4],
-        };
+        #[cfg(target_os = "linux")]
+        {
+            let rounded = self.window.handle.is_some()
+                && self.window.alpha
+                && self.window.controls
+                && !self.window.fullscreen
+                && !self.window_maximized()
+                && self
+                    .config
+                    .ui_background_image
+                    .as_deref()
+                    .is_none_or(str::is_empty);
+            let transparent = match &mut self.frame.renderer {
+                Some(renderer) => {
+                    renderer.set_transparent(rounded);
+                    rounded && renderer.is_transparent()
+                }
+                None => false,
+            };
+            self.window.corner_radii = if transparent {
+                [LINUX_CORNER_RADIUS; 4]
+            } else {
+                [0.0; 4]
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.window.corner_radii = match &self.window.handle {
+                Some(_) if self.window.fullscreen => [0.0; 4],
+                #[cfg(windows)]
+                Some(window) => {
+                    [crate::windows::corner_radius(window, self.window.corners_supported); 4]
+                }
+                #[cfg(target_os = "macos")]
+                Some(window) => crate::macos::window_corner_radii(window),
+                _ => [0.0; 4],
+            };
+        }
     }
 
     /// 返回卡片 `card` 四角的圆角半径（逻辑像素，顺序为左上、右上、右下、左下）。

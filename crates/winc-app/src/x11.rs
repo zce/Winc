@@ -14,6 +14,39 @@ use winit::raw_window_handle::{
 use winit::window::Window;
 use x11_dl::xlib::Xlib;
 
+/// 返回默认 X 屏幕上是否有合成管理器；只有有合成管理器时 X11 窗口才能显示逐像素透明度。
+///
+/// 合成管理器拥有该屏幕的 `_NET_WM_CM_Sn` 选区（`n` 为屏幕号）。打不开显示时返回 `false`。
+#[cfg(target_os = "linux")]
+pub fn composited() -> bool {
+    use std::ffi::CString;
+    use std::ptr;
+
+    let Ok(xlib) = Xlib::open() else {
+        return false;
+    };
+    // SAFETY: `XOpenDisplay` 接收默认显示名（空指针）；返回的指针非空时由本函数在返回前用
+    // `XCloseDisplay` 关闭。
+    let display = unsafe { (xlib.XOpenDisplay)(ptr::null()) };
+    if display.is_null() {
+        return false;
+    }
+    // SAFETY: `display` 是本函数打开且仍然有效的连接。
+    let screen = unsafe { (xlib.XDefaultScreen)(display) };
+    let Ok(name) = CString::new(format!("_NET_WM_CM_S{screen}")) else {
+        // SAFETY: `display` 是本函数打开且尚未关闭的连接。
+        unsafe { (xlib.XCloseDisplay)(display) };
+        return false;
+    };
+    // SAFETY: `display` 有效；`name` 是以 NUL 结尾的原子名；`only_if_exists` 为真。
+    let atom = unsafe { (xlib.XInternAtom)(display, name.as_ptr(), 1) };
+    // SAFETY: `display` 有效；`atom` 是本连接中查询到的原子（0 表示不存在）。
+    let owner = unsafe { (xlib.XGetSelectionOwner)(display, atom) };
+    // SAFETY: `display` 由 `XOpenDisplay` 返回，且只在这里关闭一次。
+    unsafe { (xlib.XCloseDisplay)(display) };
+    atom != 0 && owner != 0
+}
+
 /// 返回鼠标此刻在窗口中的位置（逻辑像素，原点在左上角）；不是 X11 窗口或取不到时返回 `None`。
 ///
 /// 拖文件进来的过程中和松手后的 `DroppedFile` 都不带位置；该事件在松手后立即处理，此时鼠标的

@@ -974,6 +974,8 @@ pub const SETTINGS_W: f32 = 800.0;
 pub const SETTINGS_H: f32 = 560.0;
 /// 设置卡片与窗口四周至少保留的距离。
 pub const SETTINGS_MARGIN: f32 = 32.0;
+/// Linux 独立设置窗口边缘到卡片的留白：4 逻辑像素；与 12px 外框圆角同心，卡片圆角为 8px。
+pub const SETTINGS_WINDOW_MARGIN: f32 = 4.0;
 /// 左侧分类栏的宽度（逻辑像素）。
 ///
 /// 取自调参：放得下图标、最长的分类名和搜索框的占位文字，其余宽度留给右侧的设置项。

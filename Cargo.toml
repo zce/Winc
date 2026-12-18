@@ -182,3 +182,10 @@ opt-level = 2
 
 [profile.release.package.encoding_rs]
 opt-level = 2
+
+# 修复 X11 剪贴板文本只按 UTF8_STRING 提供数据：arboard 在 TARGETS 里同时声明
+# text/plain;charset=utf-8 和 text/plain;charset=UTF-8，却不回应这两个目标的请求。
+# GNOME Wayland 下 arboard 退回 X11，Brave（Chromium 159）会请求大写形式而拿到空内容
+# （1Password/arboard#260、#261）。上游修复发布后删除 vendor/arboard 和这一节。
+[patch.crates-io]
+arboard = { path = "vendor/arboard" }

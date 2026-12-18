@@ -197,7 +197,9 @@ impl App {
         let part = self.settings_part_at(x, y);
 
         if !layout.card.contains(x, y) {
-            self.close_settings();
+            if !self.is_settings_window() {
+                self.close_settings();
+            }
             return;
         }
         // 顶部一条的空白处：独立窗口调用系统窗口拖动，浮层卡片拖动卡片，正在编辑的输入框保持不变。
