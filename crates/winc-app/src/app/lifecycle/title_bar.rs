@@ -103,7 +103,12 @@ impl App {
     pub(in crate::app) fn place_window_controls(&mut self) {
         let window = self.layout.window;
         let top = if self.is_settings_window() {
-            window.y + (winc_theme::SETTINGS_HEADER - BUTTON) / 2.0
+            let margin = if cfg!(target_os = "linux") {
+                winc_theme::SETTINGS_WINDOW_MARGIN
+            } else {
+                0.0
+            };
+            window.y + margin + (winc_theme::SETTINGS_HEADER - BUTTON) / 2.0
         } else {
             ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
         };

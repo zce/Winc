@@ -286,6 +286,7 @@ impl App {
     pub(in crate::app) fn set_background_image(&mut self, path: Option<PathBuf>) {
         self.config.ui_background_image = path.map(|p| p.to_string_lossy().into_owned());
         self.appearance.wallpaper.failed = None;
+        self.sync_window_corners();
         self.with_settings_fold(winc_layout::Setting::BackgroundImage, App::save_config);
         self.request_redraw();
     }
